@@ -13,17 +13,23 @@ let
     set -euo pipefail
     name=$(basename "$0")
     repoHook="$(${pkgs.git}/bin/git rev-parse --git-common-dir)/hooks/$name"
-    if [ "$name" != pre-push ]; then
-      if [ -x "$repoHook" ]; then exec "$repoHook" "$@"; fi
-      exit 0
-    fi
-    input=$(cat)
-    while read -r _ localSha _ remoteSha; do
-      [[ $localSha =~ ^0+$ ]] && continue
-      if [[ $remoteSha =~ ^0+$ ]]; then range="$localSha --not --remotes"; else range="$remoteSha..$localSha"; fi
-      ${pkgs.gitleaks}/bin/gitleaks git --no-banner --redact --log-opts="$range" .
-    done <<< "$input"
-    if [ -x "$repoHook" ]; then exec "$repoHook" "$@" <<< "$input"; fi
+    guard() { ${pkgs.python3}/bin/python3 ${privateTermsGuard} "$@"; }
+    case $name in
+      pre-commit) guard pre-commit ;;
+      commit-msg) guard commit-msg "$1" ;;
+      pre-push)
+        input=$(cat)
+        guard pre-push <<< "$input"
+        while read -r _ localSha _ remoteSha; do
+          [[ $localSha =~ ^0+$ ]] && continue
+          if [[ $remoteSha =~ ^0+$ ]]; then range="$localSha --not --remotes"; else range="$remoteSha..$localSha"; fi
+          ${pkgs.gitleaks}/bin/gitleaks git --no-banner --redact --log-opts="$range" .
+        done <<< "$input"
+        if [ -x "$repoHook" ]; then exec "$repoHook" "$@" <<< "$input"; fi
+        exit 0
+        ;;
+    esac
+    if [ -x "$repoHook" ]; then exec "$repoHook" "$@"; fi
   '';
 
   gitHooks = pkgs.linkFarm "rex-git-hooks"
@@ -64,6 +70,7 @@ let
 
   publicDotfiles = "/etc/dotfiles";
   stowPackage = "shared";
+  privateTermsGuard = "${publicDotfiles}/${stowPackage}/bin/private-terms-guard";
 
   personalRepoName = "personal";
   personalCheckoutUnit = "${personalRepoName}-checkout";
